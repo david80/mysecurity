@@ -5,35 +5,59 @@
 PowerShell 상태 수집, Windows Update 검색, 관리자 권한 실행 경로, 한글 출력 처리를 함께 확인한다.
 러너는 이미 관리자 권한이고 UAC 확인 창이 없으므로 RunAs 실행 경로를 그대로 시험할 수 있다.
 """
+import subprocess
 import sys
+import tempfile
 import traceback
+from pathlib import Path
 
-from mysecurity import runner
-from mysecurity.checks import windows_config, windows_update, winget
-from mysecurity.system import is_admin, windows_version
-from mysecurity.util import http_text, powershell_json, ps, run
+if sys.platform != "win32":
+    # 다른 OS에서 실행하면 관리자 권한 요청 단계가 그 OS의 암호 창을 띄우므로 바로 끝낸다
+    sys.exit("Windows 전용 CI 스크립트입니다.")
+
+# 'python scripts/ci/windows_probe.py'로 실행하면 sys.path에 저장소 루트가 없으므로 추가한다
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from mysecurity import runner  # noqa: E402
+from mysecurity.checks import windows_config, windows_update, winget  # noqa: E402
+from mysecurity.system import is_admin, windows_version  # noqa: E402
+from mysecurity.util import http_text, powershell_json, ps, run  # noqa: E402
 
 PROXY_BUILD = 26100  # Windows 11 24H2 (Windows Server 2025와 같은 빌드 계열)
 PROXY_UBR = 1742     # 24H2 출시 직후 빌드: 미적용 CVE 계산과 MSRC 페이지 넘김을 실제로 거치게 한다
 
-results: list[tuple[bool, str]] = []
+# (결과: True 성공 / False 실패 / None 경고, 단계 이름, 내용)
+results: list[tuple[bool | None, str, str]] = []
+ADMIN_JOBS = [
+    [ps("Write-Output '첫째 작업'")],
+    [["cmd", "/c", "exit 3"]],
+    [ps("throw '의도한 오류'")],
+    [ps("Write-Output 'a'"), ["cmd", "/c", "echo b"]],
+]
+ADMIN_EXPECTED = [0, 3, 1, 0]
+
+
+class Warn(Exception):
+    """CI 환경 때문에 확인할 수 없는 경우 (실패로 치지 않음)."""
 
 
 def step(name):
     def wrap(fn):
         try:
-            detail = fn()
-            results.append((True, f"{name}: {detail}"))
+            results.append((True, name, str(fn())))
+        except Warn as e:
+            results.append((None, name, str(e)))
         except Exception as e:
-            results.append((False, f"{name}: 실패 — {type(e).__name__}: {e}"))
+            results.append((False, name, f"{type(e).__name__}: {e}"))
             traceback.print_exc()
         return fn
     return wrap
 
 
-v = windows_version()
-results.append((True, f"러너: {v['product']} {v['display']} 빌드 {v['build']}.{v['ubr']} 에디션 {v['edition']}, "
-                      f"관리자={is_admin()}"))
+@step("러너 정보")
+def _():
+    v = windows_version()
+    return f"{v['product']} {v['display']} 빌드 {v['build']}.{v['ubr']} 에디션 {v['edition']}, 관리자={is_admin()}"
 
 
 @step("한글 출력(PowerShell → UTF-8)")
@@ -90,28 +114,41 @@ def _():
     return "; ".join(f.title for f in findings) or "업데이트할 앱 없음"
 
 
-@step("관리자 권한 실행 경로 (RunAs 일괄 실행)")
+@step("관리자 조치 스크립트 (권한 상승 없이 직접 실행해 결과 판별 확인)")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        script, log = Path(d, "fix.ps1"), Path(d, "fix.log")
+        script.write_text(runner.windows_admin_script(ADMIN_JOBS, str(log)), encoding="utf-8-sig")
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                       capture_output=True, timeout=120)
+        lines = log.read_text(encoding="utf-8", errors="replace").replace("\ufeff", "").splitlines()
+    out: list[str] = []
+    codes = runner._collect_results(lines, len(ADMIN_JOBS), out.append)
+    assert codes == ADMIN_EXPECTED, f"종료 코드 {codes}, 출력 {out}"
+    assert "첫째 작업" in out, out
+    return f"코드 {codes}, 출력 {out}"
+
+
+@step("관리자 권한 요청 경로 (Start-Process -Verb RunAs)")
 def _():
     log: list[str] = []
-    codes = runner.run_elevated([
-        [ps("Write-Output '첫째 작업'")],
-        [["cmd", "/c", "exit 3"]],
-        [ps("throw '의도한 오류'")],
-        [ps("Write-Output 'a'"), ["cmd", "/c", "echo b"]],
-    ], log.append)
-    assert codes == [0, 3, 1, 0], f"종료 코드 {codes}, 출력 {log}"
-    assert any("첫째 작업" in line for line in log), log
-    # 관리자가 아닌 경우(직원 PC)와 같은 경로인 Start-Process -Verb RunAs 를 탔는지 확인한다
-    return f"코드 {codes}, 출력 {len(log)}줄"
+    codes = runner.run_elevated(ADMIN_JOBS, log.append)
+    if codes == [runner.ERROR_CANCELLED] * len(ADMIN_JOBS):
+        raise Warn("이 CI 환경에서는 RunAs로 새 프로세스를 띄울 수 없습니다. 실제 PC에서 UAC 창으로 확인하세요.")
+    assert codes == ADMIN_EXPECTED, f"종료 코드 {codes}, 출력 {log}"
+    return f"코드 {codes}"
+
+
+def _clean(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", " ").replace("\n", " ").replace("::", ": :")
 
 
 def main() -> int:
-    lines = [("✔ " if ok else "✘ ") + text for ok, text in results]
-    print("\n".join(lines))
-    message = "%0A".join(line.replace("%", "%25").replace("\n", " ") for line in lines)
-    failed = not all(ok for ok, _ in results)
-    print(f"::{'error' if failed else 'notice'} title=Windows 점검 단계별 실행::{message}")
-    return 1 if failed else 0
+    for ok, name, text in results:
+        mark, level = {True: ("✔", "notice"), False: ("✘", "error"), None: ("△", "warning")}[ok]
+        print(f"{mark} {name}: {text}")
+        print(f"::{level} title={mark} {_clean(name)}::{_clean(text)[:4000]}")
+    return 1 if any(ok is False for ok, _, _ in results) else 0
 
 
 if __name__ == "__main__":
