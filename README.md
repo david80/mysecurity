@@ -69,10 +69,14 @@ CVE가 CISA KEV에 있으면 출처와 관계없이 '실제 악용'으로 표시
 
 | 동작 | 결과 |
 |---|---|
-| `main`에 push, PR, 수동 실행 | 단위 테스트 → OS별 설치 파일 생성 → 실제 OS에서 점검 실행(스모크 테스트) → 통합 배포 묶음 `mysecurity-windows-macos`를 Actions 실행 화면의 Artifacts에 업로드 |
+| `main`에 push, PR, 수동 실행 | 단위 테스트 → OS별 설치 파일 생성 → 실제 OS에서 점검 실행(스모크 테스트) → Windows 점검 단계별 실행 → 통합 배포 묶음 `mysecurity-windows-macos`를 Actions 실행 화면의 Artifacts에 업로드 |
 | `v*` 태그 push (예: `git tag v0.2.0 && git push --tags`) | 위 과정 + 통합 배포 묶음을 GitHub Releases에 첨부 |
 
 통합 배포 묶음 내용: `mysecurity-<버전>-setup.exe` (Windows), `mysecurity-<버전>-macos.dmg` (macOS), `사용안내.md`
+
+각 실행의 점검 결과와 Windows 단계별 실행 결과는 Actions 실행 화면의 요약(Summary)과 주석(Annotations)에서 볼 수 있습니다.
+GitHub의 Windows 실행 환경은 Windows Server라 일반 점검에서는 'Windows 보안 업데이트(CVE)'가 빠지므로,
+[scripts/ci/windows_probe.py](scripts/ci/windows_probe.py)가 같은 빌드 계열의 Windows 11 24H2로 간주해 각 단계를 따로 실행합니다.
 
 **직접 빌드**
 
@@ -172,7 +176,7 @@ Windows 점검은 PowerShell로 상태를 한 번에 모으고 판단은 순수 
 
 ## 한계와 검증 상태
 
-- **Windows 실제 실행은 GitHub Actions에서 처음 확인됩니다.** 판단 로직은 단위 테스트로 검증했지만, 개발 PC가 Mac이라 PowerShell 상태 수집·UAC 조치·설치 파일은 Windows에서 실행해 보지 않았습니다. 첫 빌드 결과와 Windows PC에서의 시험 설치를 꼭 확인하세요.
+- **Windows 검증 범위:** GitHub Actions의 Windows Server 2025(Windows 11 24H2와 같은 빌드 계열)에서 보안 설정 수집, Microsoft 공식 릴리스 정보, MSRC 미적용 CVE 계산, Windows Update 검색, winget, 관리자 권한 실행(RunAs), 한글 출력까지 매 빌드마다 실제로 실행해 확인합니다. 아직 확인하지 못한 것은 **Windows 10·11 PC에서의 설치 파일 설치, 앱 화면, 일반 사용자 PC의 UAC 확인 창 흐름**이므로 배포 전에 실제 PC에서 한 번 시험하세요.
 - Homebrew·winget 앱은 CVE 데이터가 없어 "최신 버전이 아님"을 기준으로 판단합니다.
 - Apple 보안 공지와 Microsoft 릴리스 정보는 웹페이지를 읽어 해석합니다. 페이지 형식이 바뀌면 조용히 틀린 결과를 내지 않고 '점검 실패'로 표시되므로, 그때는 [macos_os.py](mysecurity/checks/macos_os.py)·[windows_update.py](mysecurity/checks/windows_update.py)의 해석 부분을 고쳐야 합니다.
 - Apple 보안 릴리스 목록은 2024년 1월부터 제공되어, 그보다 오래 업데이트하지 않은 Mac은 미적용 CVE 수가 실제보다 적게 나옵니다(결과에 안내 표시).

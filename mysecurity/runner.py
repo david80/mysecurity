@@ -124,7 +124,7 @@ def windows_admin_script(jobs: list[list[list[str]]], log: str) -> str:
             body = ps_body(cmd)
             if body is not None:
                 lines.append("if ($code -eq 0) { try { & { $ErrorActionPreference = 'Stop'\n" + body +
-                             "\n} *>&1 | Log } catch { $_ | Log; $code = 1 } }")
+                             "\n} *>&1 | Log } catch { $_.Exception.Message | Log; $code = 1 } }")
             else:
                 lines.append("if ($code -eq 0) { & " + " ".join(_ps_quote(a) for a in cmd) +
                              " *>&1 | Log; if ($LASTEXITCODE) { $code = $LASTEXITCODE } }")
