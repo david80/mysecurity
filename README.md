@@ -5,7 +5,7 @@
 
 **Windows·macOS 통합 버전**입니다. 하나의 소스 코드로 두 OS에서 같은 화면·같은 기능·같은 버전 번호로 동작하며,
 실행된 OS에 맞는 점검 항목이 자동으로 선택됩니다. 실행 파일 형식은 OS마다 달라 설치 파일만
-`setup.exe`(Windows)와 `.dmg`(macOS) 두 가지로 나오고, 배포할 때는 두 파일과 사용 안내를 한 묶음으로 제공합니다.
+`setup.exe`(Windows)와 `.dmg`(macOS) 두 가지로 나오고, 두 파일을 한 GitHub 릴리스에 함께 게시합니다.
 
 - 직원용 사용 안내: [docs/user-guide.md](docs/user-guide.md)
 - 이 문서: 점검 항목, 사내 배포 방법(IT 담당자), 개발 방법
@@ -69,10 +69,19 @@ CVE가 CISA KEV에 있으면 출처와 관계없이 '실제 악용'으로 표시
 
 | 동작 | 결과 |
 |---|---|
-| `main`에 push, PR, 수동 실행 | 단위 테스트 → OS별 설치 파일 생성 → 실제 OS에서 점검 실행(스모크 테스트) → Windows 점검 단계별 실행 → 통합 배포 묶음 `mysecurity-windows-macos`를 Actions 실행 화면의 Artifacts에 업로드 |
-| `v*` 태그 push (예: `git tag v0.2.0 && git push --tags`) | 위 과정 + 통합 배포 묶음을 GitHub Releases에 첨부 |
+| `main`에 push, PR, 수동 실행 | 단위 테스트 → OS별 설치 파일 생성 → 실제 OS에서 점검 실행(스모크 테스트) → Windows 점검 단계별 실행. **배포하지 않음** |
+| `v*` 태그 push | 위 과정 + **GitHub Releases에 게시**: `mysecurity-<버전>-setup.exe`, `mysecurity-<버전>-macos.dmg`, 직원용 안내문 |
 
-통합 배포 묶음 내용: `mysecurity-<버전>-setup.exe` (Windows), `mysecurity-<버전>-macos.dmg` (macOS), `사용안내.md`
+새 버전 배포 순서:
+
+```bash
+# 1. mysecurity/__init__.py 와 pyproject.toml 의 버전을 올리고 커밋 (예: 0.2.1)
+# 2. 같은 버전으로 태그를 올리면 릴리스가 자동 게시됨 (태그와 앱 버전이 다르면 게시하지 않고 실패)
+git tag v0.2.1
+git push origin main v0.2.1
+```
+
+Actions의 Artifacts는 작업 사이에 파일을 넘기는 용도로 3일만 보관하며, 배포에는 쓰지 않습니다(로그인한 사람만 받을 수 있음).
 
 각 실행의 점검 결과와 Windows 단계별 실행 결과는 Actions 실행 화면의 요약(Summary)과 주석(Annotations)에서 볼 수 있습니다.
 GitHub의 Windows 실행 환경은 Windows Server라 일반 점검에서는 'Windows 보안 업데이트(CVE)'가 빠지므로,
@@ -104,8 +113,9 @@ GitHub의 Windows 실행 환경은 Windows Server라 일반 점검에서는 'Win
 
 ### 3. 배포
 
-1. 설치 파일을 사내 파일 서버·인트라넷 등 직원이 접근할 수 있는 곳에 올립니다.
-2. [docs/user-guide.md](docs/user-guide.md)를 함께 공유합니다.
+1. 직원에게 최신 릴리스 링크 **https://github.com/david80/mysecurity/releases/latest** 를 공유합니다. 로그인 없이 받을 수 있고, 새 버전을 게시하면 같은 링크가 자동으로 최신 버전을 가리킵니다.
+   (사내망에서 GitHub 접속이 막혀 있다면 릴리스의 설치 파일을 사내 파일 서버에 올려 공유하세요.)
+2. [docs/user-guide.md](docs/user-guide.md)를 함께 공유합니다. 릴리스 페이지에도 링크가 있습니다.
 3. Windows 설치 파일은 기본적으로 관리자 권한 없이 사용자 폴더에 설치되며, 설치 화면에서 '모든 사용자'를 고를 수도 있습니다. 무인 설치: `setup.exe /VERYSILENT`
 
 ### 4. 보안 검토용 정보
