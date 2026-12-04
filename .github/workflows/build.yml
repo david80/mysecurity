@@ -1,0 +1,106 @@
+# Windows·macOS 설치 파일을 자동으로 만든다.
+# - main 브랜치 push, PR, 수동 실행: 테스트 + 설치 파일을 Artifacts로 업로드
+# - v* 태그 push(예: v0.2.0): 위 과정 + GitHub Release에 설치 파일 첨부
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      PYTHONIOENCODING: utf-8
+      MYSECURITY_HOME: ${{ github.workspace }}/smoke
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+      # Intel·Apple Silicon 공용 앱을 만들려면 python.org의 universal2 파이썬이 필요하다
+      - name: Python 설치 (macOS, universal2)
+        if: runner.os == 'macOS'
+        run: |
+          curl -sSfLo python.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg python.pkg -target /
+          PYBIN=/Library/Frameworks/Python.framework/Versions/3.12/bin
+          sudo ln -sf python3 "$PYBIN/python"
+          echo "$PYBIN" >> "$GITHUB_PATH"
+
+      - name: 단위 테스트
+        run: python -m unittest discover -s tests -v
+
+      - name: 설치 파일 만들기 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+        env:
+          PYTHON: python
+
+      - name: 설치 파일 만들기 (macOS)
+        if: runner.os == 'macOS'
+        run: ./scripts/build_macos.sh
+        env:
+          PYTHON: python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mysecurity-${{ runner.os }}
+          path: dist/installer/*
+
+      # 실제 OS에서 점검을 끝까지 돌려 본다. 점검 모듈이 오류를 내면 실패로 표시한다.
+      - name: 실제 점검 (스모크 테스트)
+        shell: bash
+        run: |
+          python -m mysecurity scan -v || [ $? -eq 1 ]
+          python - <<'EOF'
+          import glob, json
+          report = json.load(open(sorted(glob.glob("smoke/reports/*.json"))[-1], encoding="utf-8"))
+          errors = [f for f in report["findings"] if f["category"] == "error"]
+          for f in errors:
+              print("::error::" + f["title"] + " — " + f["detail"])
+          raise SystemExit(1 if errors else 0)
+          EOF
+
+  # Windows·macOS 설치 파일과 사용 안내를 하나의 배포 묶음으로 합친다 (직원에게 링크 하나로 공유)
+  bundle:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mysecurity-*
+          path: bundle
+          merge-multiple: true
+      - name: 사용 안내 추가
+        run: cp docs/user-guide.md bundle/사용안내.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mysecurity-windows-macos
+          path: bundle/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mysecurity-windows-macos
+          path: bundle
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: bundle/*

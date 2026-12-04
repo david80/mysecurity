@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mysecurity"
+version = "0.2.0"
+description = "Windows·macOS PC 취약점(CVE)·보안 설정 진단 및 패치 도구"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+mysecurity = "mysecurity.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["mysecurity*"]
