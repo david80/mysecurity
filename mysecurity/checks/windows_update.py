@@ -2,7 +2,8 @@
 
 - MSRC Security Update Guide API: 제품별로 CVE가 어느 빌드에서 고쳐졌는지(fixedBuildNumber) 제공.
   누적 업데이트는 그 달의 CVE만 목록에 있으므로 KB가 아니라 빌드 번호로 비교해야 정확하다.
-- endoflife.date: Windows 버전·에디션별 지원 종료일
+- Microsoft Learn Windows 릴리스 정보: 버전·에디션별 업데이트 종료일, 공식 최신 빌드
+- CISA KEV: 실제 악용이 확인된 CVE (MSRC의 악용 표시와 함께 사용)
 - Windows Update Agent(COM): 이 PC에 설치 대기 중인 업데이트 목록과 설치
 """
 from __future__ import annotations
@@ -13,13 +14,20 @@ import urllib.parse
 from collections import defaultdict
 from datetime import date
 
+from .. import kev
 from ..models import Finding, Fix, Severity
 from ..system import windows_version
-from ..util import http_json, powershell_json, ps
+from ..util import html_tables, http_json, http_text, powershell_json, ps
 from .windows_config import open_settings
 
 MSRC = "https://api.msrc.microsoft.com/sug/v2.0/en-US"
-EOL_URL = "https://endoflife.date/api/windows.json"
+RELEASE_INFO = {
+    11: "https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information",
+    10: "https://learn.microsoft.com/en-us/windows/release-health/release-information",
+}
+RELEASE_INFO_LINK = "https://learn.microsoft.com/windows/release-health/"
+PATCH_SOURCE = "Microsoft MSRC 보안 업데이트 가이드, CISA KEV"
+EOL_SOURCE = "Microsoft Learn Windows 릴리스 정보"
 MAX_PAGES = 60
 ARCH = {"AMD64": "x64", "ARM64": "ARM"}
 
@@ -90,7 +98,7 @@ def fetch_exploited(since: str) -> set[str]:
 
 
 def evaluate_patches(rows: list[dict], build: int, ubr: int, exploited_all: set[str],
-                     pending: list[dict] | None, label: str) -> Finding | None:
+                     pending: list[dict] | None, label: str, latest_build: str = "") -> Finding | None:
     missing: dict[str, dict] = {}
     for row in rows:
         fixed = fixed_ubr(row, build)
@@ -112,6 +120,8 @@ def evaluate_patches(rows: list[dict], build: int, ubr: int, exploited_all: set[
                       if kb.get("downloadName") == "Security Update"})
         detail.append(f"{month} 보안 업데이트 — CVE {len(month_rows)}건 (긴급 {critical}건)"
                       + (f", KB{', KB'.join(kbs)}" if kbs else ""))
+    if latest_build:
+        detail.append(f"Microsoft 공식 최신 빌드: {latest_build} (이 PC: {build}.{ubr})")
     if pending:
         detail.append(f"설치 대기 중인 업데이트 {len(pending)}개:")
         detail += [f"  - {p.get('title', '')}" + (f" [{p['severity']}]" if p.get("severity") else "") for p in pending]
@@ -128,50 +138,65 @@ def evaluate_patches(rows: list[dict], build: int, ubr: int, exploited_all: set[
     return Finding(id="windows.os.patch", category="os", severity=severity, title=title, detail="\n".join(detail),
                    cves=cves, exploited=exploited,
                    references=[f"https://msrc.microsoft.com/update-guide/vulnerability/{c}" for c in exploited],
-                   fix=UPDATE_FIX)
+                   fix=UPDATE_FIX, source=PATCH_SOURCE)
 
 
-def select_cycle(cycles: list[dict], build: int, edition: str) -> dict | None:
-    """endoflife.date의 Windows 주기 중 이 빌드·에디션에 해당하는 것. W=Home/Pro, E=Enterprise/Education."""
-    matches = [c for c in cycles
-               if str(c.get("latest", "")).split(".")[-1] == str(build) and c["cycle"].startswith(("10-", "11-"))]
+def parse_release_info(raw: str) -> list[dict]:
+    """Microsoft Learn 'Windows 릴리스 정보' 페이지의 요약 표(버전별 지원 종료일·최신 빌드)를 읽는다."""
+    rows = []
+    for table in html_tables(raw):
+        if not table or "Latest build" not in table[0][0]:
+            continue  # 버전별 업데이트 기록 표는 건너뛴다
+        header = table[0][0]
+        rows += [dict(zip(header, cells)) for cells, _ in table[1:] if len(cells) == len(header)]
+    return rows
+
+
+def is_ltsc(edition: str) -> bool:
+    return re.search(r"enterprisesn?$", (edition or "").lower()) is not None
+
+
+def select_release(rows: list[dict], build: int, edition: str) -> dict | None:
+    matches = [r for r in rows if r.get("Latest build", "").split(".")[0] == str(build)]
+    preferred = [r for r in matches if ("LTSC" in r.get("Servicing option", "")) == is_ltsc(edition)]
+    return (preferred or matches or [None])[0]
+
+
+def end_of_updates(row: dict, edition: str) -> str:
+    """에디션에 맞는 '업데이트 종료' 칸. Pro Education은 Home·Pro 쪽, Education·Enterprise·IoT는 Enterprise 쪽이다."""
     ed = (edition or "").lower()
-    ltsc = re.search(r"enterprisesn?$", ed) is not None
-
-    def rank(c: dict) -> int:
-        name = c["cycle"]
-        if ltsc:
-            return 0 if name.endswith("-iot-lts" if "iot" in ed else "-e-lts") else 1 if "lts" in name else 2
-        if "lts" in name or "iot" in name:
-            return 3
-        if "enterprise" in ed or "education" in ed:
-            return 0 if name.endswith("-e") else 1
-        return 0 if name.endswith("-w") else 1
-
-    return min(matches, key=rank) if matches else None
+    if "LTSC" in row.get("Servicing option", ""):
+        # LTSC 2021·2024의 연장 지원은 IoT 에디션 전용, LTSC 2019 이전은 모든 LTSC에 연장 지원이 있다
+        main, ext = row.get("Mainstream support end date", ""), row.get("Extended support end date", "")
+        if "iot" in ed or ("End of updates" in main and "IoT" not in ext):
+            return ext
+        return main
+    enterprise = ed.startswith(("enterprise", "education", "iotenterprise"))
+    prefix = "End of updates: Enterprise" if enterprise else "End of updates: Home"
+    return next((v for k, v in row.items() if k.startswith(prefix)), "")
 
 
-def evaluate_eol(cycle: dict | None, label: str, today: date | None = None) -> Finding | None:
-    if not cycle or not isinstance(cycle.get("eol"), str):
+def evaluate_eol(row: dict | None, label: str, edition: str, today: date | None = None) -> Finding | None:
+    if not row:
         return None
     today = today or date.today()
-    eol = date.fromisoformat(cycle["eol"])
+    value = end_of_updates(row, edition)
+    m = re.search(r"\d{4}-\d{2}-\d{2}", value)
+    end = date.fromisoformat(m.group()) if m else None
     fix = Fix(summary="Windows Update에서 최신 버전(기능 업데이트)으로 업그레이드",
               commands=[open_settings("ms-settings:windowsupdate")], manual=True,
               note="Windows 10에서 11로 올리려면 PC가 Windows 11 하드웨어 요구 사항을 충족해야 합니다.")
-    if eol < today:
-        detail = [f"이 버전은 {eol}부터 보안 업데이트가 제공되지 않습니다.",
-                  "새로 발견되는 취약점이 영구히 패치되지 않으므로 최신 버전으로 업그레이드해야 합니다."]
-        extended = cycle.get("extendedSupport")
-        if isinstance(extended, str) and date.fromisoformat(extended) >= today:
-            detail.append(f"확장 보안 업데이트(ESU)에 등록했다면 {extended}까지 보안 업데이트를 받습니다.")
-        return Finding(id="windows.os.eol", category="os", severity=Severity.HIGH,
-                       title=f"{label}은(는) 지원이 종료되었습니다 ({eol})", detail="\n".join(detail),
-                       references=[cycle.get("link", "")], fix=fix)
-    if (eol - today).days <= 90:
-        return Finding(id="windows.os.eol", category="os", severity=Severity.LOW,
-                       title=f"{label} 지원 종료가 {(eol - today).days}일 남았습니다 ({eol})",
-                       detail="종료 전에 최신 버전으로 업그레이드하세요.", references=[cycle.get("link", "")], fix=fix)
+    common = dict(category="os", id="windows.os.eol", references=[RELEASE_INFO_LINK], fix=fix, source=EOL_SOURCE)
+    if "End of updates" in value or (end and end < today):
+        detail = [f"이 버전은 {end}에 보안 업데이트가 종료되었습니다." if end else "이 버전은 보안 업데이트가 종료되었습니다.",
+                  "새로 발견되는 취약점이 패치되지 않으므로 최신 버전으로 업그레이드해야 합니다."]
+        if any("ESU" in key for key in row):
+            detail.append("확장 보안 업데이트(ESU)에 등록한 PC는 계속 보안 업데이트를 받습니다.")
+        return Finding(severity=Severity.HIGH, title=f"{label}은(는) 지원이 종료되었습니다"
+                       + (f" ({end})" if end else ""), detail="\n".join(detail), **common)
+    if end and (end - today).days <= 90:
+        return Finding(severity=Severity.LOW, title=f"{label} 지원 종료가 {(end - today).days}일 남았습니다 ({end})",
+                       detail="종료 전에 최신 버전으로 업그레이드하세요.", **common)
     return None
 
 
@@ -180,10 +205,11 @@ def check(**_) -> list[Finding]:
     if "server" in (v["edition"] or "").lower():
         return []  # 서버 에디션은 제품 체계가 달라 지원하지 않는다
     major = 11 if v["build"] >= 22000 else 10
-    label = f"{v['product']} {v['display']} (빌드 {v['build']}.{v['ubr']})"
+    label = f"{v['product']} {v['display']}"
     findings: list[Finding] = []
 
-    eol = evaluate_eol(select_cycle(http_json(EOL_URL), v["build"], v["edition"]), f"{v['product']} {v['display']}")
+    release = select_release(parse_release_info(http_text(RELEASE_INFO[major], timeout=60)), v["build"], v["edition"])
+    eol = evaluate_eol(release, label, v["edition"])
     if eol:
         findings.append(eol)
 
@@ -194,7 +220,8 @@ def check(**_) -> list[Finding]:
         pending = powershell_json(PENDING_SCRIPT, timeout=600)
     except Exception:
         pending = None  # Windows Update 서비스가 꺼져 있으면 실패한다 (설정 점검에서 따로 보고)
-    patch = evaluate_patches(rows, v["build"], v["ubr"], exploited, pending, label)
+    patch = evaluate_patches(rows, v["build"], v["ubr"], exploited | kev.known(), pending,
+                             f"{label} (빌드 {v['build']}.{v['ubr']})", (release or {}).get("Latest build", ""))
     if patch:
         findings.append(patch)
     return findings

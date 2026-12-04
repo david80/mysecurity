@@ -89,32 +89,62 @@ class WindowsUpdateTest(unittest.TestCase):
         f = windows_update.evaluate_patches([], 26100, 9168, set(), [{"title": "Defender", "severity": "Critical"}], "W")
         self.assertEqual(f.severity, Severity.HIGH)
 
-    CYCLES = [
-        {"cycle": "11-24h2-e-lts", "latest": "10.0.26100", "eol": "2029-10-09"},
-        {"cycle": "11-24h2-e", "latest": "10.0.26100", "eol": "2027-10-12"},
-        {"cycle": "11-24h2-w", "latest": "10.0.26100", "eol": "2026-10-13"},
-        {"cycle": "10-22h2", "latest": "10.0.19045", "eol": "2025-10-14", "extendedSupport": "2028-10-10"},
-    ]
 
-    def test_select_cycle_by_edition(self):
-        pick = lambda build, ed: windows_update.select_cycle(self.CYCLES, build, ed)["cycle"]  # noqa: E731
-        self.assertEqual(pick(26100, "Professional"), "11-24h2-w")
-        self.assertEqual(pick(26100, "Core"), "11-24h2-w")
-        self.assertEqual(pick(26100, "Enterprise"), "11-24h2-e")
-        self.assertEqual(pick(26100, "ProfessionalEducation"), "11-24h2-e")
-        self.assertEqual(pick(26100, "EnterpriseS"), "11-24h2-e-lts")
-        self.assertEqual(pick(19045, "Professional"), "10-22h2")
-        self.assertIsNone(windows_update.select_cycle(self.CYCLES, 12345, "Core"))
 
-    def test_eol(self):
+RELEASE_INFO = """
+<table><tr><th>Version</th><th>Servicing option</th><th>Availability date</th>
+<th>End of updates: Home, Pro, Pro Education, and Pro for Workstations</th>
+<th>End of updates: Enterprise, Education, IoT Enterprise, and Enterprise multi-session</th>
+<th>Latest update</th><th>Latest revision date</th><th>Latest build</th></tr>
+<tr><td>25H2</td><td>General Availability Channel</td><td>2025-09-30</td><td>2027-10-12</td><td>2028-10-10</td><td>2026-11 B</td><td>2026-11-10</td><td>26200.9974</td></tr>
+<tr><td>24H2</td><td>General Availability Channel</td><td>2024-10-01</td><td>End of updates</td><td>2027-10-12</td><td>2026-11 B</td><td>2026-11-10</td><td>26100.9974</td></tr>
+</table>
+<table><tr><th>Version</th><th>Servicing option</th><th>Availability date</th><th>Mainstream support end date</th>
+<th>Extended support end date</th><th>Latest update</th><th>Latest revision date</th><th>Latest build</th></tr>
+<tr><td>24H2</td><td>Long-Term Servicing Channel (LTSC)</td><td>2024-10-01</td><td>2029-10-09</td><td>2034-10-10</td><td>2026-11 B</td><td>2026-11-10</td><td>26100.9974</td></tr>
+<tr><td>2021 (21H2)</td><td>Long-Term Servicing Channel (LTSC)</td><td>2021-11-16</td><td>2027-01-12</td><td>2032-01-13 (IoT Enterprise only)</td><td>x</td><td>x</td><td>19044.7850</td></tr>
+<tr><td>2019 (1809)</td><td>Long-Term Servicing Channel (LTSC)</td><td>2018-11-13</td><td>End of updates</td><td>2029-01-09</td><td>x</td><td>x</td><td>17763.9488</td></tr>
+</table>
+<table><tr><th>Servicing option</th><th>Build</th></tr><tr><td>history</td><td>26100.1</td></tr></table>
+"""
+
+
+class WindowsReleaseInfoTest(unittest.TestCase):
+    def setUp(self):
+        self.rows = windows_update.parse_release_info(RELEASE_INFO)
+
+    def end(self, build, edition):
+        return windows_update.end_of_updates(windows_update.select_release(self.rows, build, edition), edition)
+
+    def test_parse_summary_tables_only(self):
+        self.assertEqual(len(self.rows), 5)
+
+    def test_end_of_updates_by_edition(self):
+        self.assertEqual(self.end(26100, "Professional"), "End of updates")
+        self.assertEqual(self.end(26100, "ProfessionalEducation"), "End of updates")  # Pro Education은 Home·Pro 쪽
+        self.assertEqual(self.end(26100, "Enterprise"), "2027-10-12")
+        self.assertEqual(self.end(26100, "Education"), "2027-10-12")
+        self.assertEqual(self.end(26100, "EnterpriseS"), "2029-10-09")  # LTSC 2024 연장 지원은 IoT 전용
+        self.assertEqual(self.end(26100, "IoTEnterpriseS"), "2034-10-10")
+        self.assertEqual(self.end(19044, "EnterpriseS"), "2027-01-12")
+        self.assertEqual(self.end(17763, "EnterpriseS"), "2029-01-09")  # LTSC 2019는 연장 지원
+        self.assertIsNone(windows_update.select_release(self.rows, 12345, "Core"))
+
+    def test_eol_findings(self):
         today = date(2026, 12, 4)
-        ended = windows_update.evaluate_eol(self.CYCLES[2], "Windows 11 Pro 24H2", today)
+        row = windows_update.select_release(self.rows, 26100, "Professional")
+        ended = windows_update.evaluate_eol(row, "Windows 11 Pro 24H2", "Professional", today)
         self.assertEqual(ended.severity, Severity.HIGH)
-        esu = windows_update.evaluate_eol(self.CYCLES[3], "Windows 10 Pro 22H2", today)
-        self.assertIn("ESU", esu.detail)
-        self.assertIsNone(windows_update.evaluate_eol(self.CYCLES[0], "LTSC", today))
-        soon = windows_update.evaluate_eol({"cycle": "x", "eol": "2027-01-15"}, "W", today)
+        self.assertEqual(ended.source, "Microsoft Learn Windows 릴리스 정보")
+        self.assertIsNone(windows_update.evaluate_eol(row, "Windows 11 Enterprise 24H2", "Enterprise", today))
+        soon = windows_update.evaluate_eol(row, "W", "Enterprise", date(2027, 9, 1))
         self.assertEqual(soon.severity, Severity.LOW)
+        self.assertIsNone(windows_update.evaluate_eol(None, "W", "Core", today))
+
+    def test_latest_build_in_patch_detail(self):
+        f = windows_update.evaluate_patches(WindowsUpdateTest.ROWS, 26100, 8600, set(), [], "W", "26100.9974")
+        self.assertIn("Microsoft 공식 최신 빌드: 26100.9974 (이 PC: 26100.8600)", f.detail)
+        self.assertIn("MSRC", f.source)
 
 
 WINGET_KO = "\r-\r\\\r|\r \r" + """이름                         ID                           버전          사용 가능     원본

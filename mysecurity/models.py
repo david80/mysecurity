@@ -65,6 +65,8 @@ class Finding:
     exploited: list[str] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
     fix: Fix | None = None
+    # 판단 근거가 된 데이터 출처 (예: "Apple 보안 공지, CISA KEV")
+    source: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -76,5 +78,6 @@ class Finding:
             "cves": self.cves,
             "exploited": self.exploited,
             "references": self.references,
+            "source": self.source,
             "fix": self.fix.to_dict() if self.fix else None,
         }

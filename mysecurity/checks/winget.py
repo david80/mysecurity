@@ -52,7 +52,7 @@ def summarize(apps: list[dict]) -> list[Finding]:
                  "--accept-package-agreements", "--accept-source-agreements"] for a in sensitive + others]
     return [Finding(
         id="apps.winget", category="apps", severity=Severity.MEDIUM if sensitive else Severity.LOW,
-        title=title, detail="\n".join(lines),
+        title=title, detail="\n".join(lines), source="winget 저장소의 최신 버전 정보",
         fix=Fix(summary=f"winget으로 앱 {len(apps)}개 업데이트", commands=commands, stop_on_error=False,
                 note="실행 중인 앱은 업데이트 전에 종료하세요. 일부 앱은 설치 중 권한 확인 창이 뜰 수 있습니다."),
     )]

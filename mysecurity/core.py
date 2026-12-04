@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
+from . import kev
 from .models import Finding, Severity
 from .util import IS_MAC, IS_WINDOWS
 
@@ -54,6 +55,12 @@ def collect(selected: list[str] | None = None, pythons: list[str] | None = None,
                              title=f"{label} 점검 실패", detail=f"{type(e).__name__}: {e}")]
         progress(f"{label}: {len(found)}건 ({time.monotonic() - started:.1f}초)")
         findings += found
+
+    # 모든 결과의 CVE를 CISA KEV(공식 실제 악용 목록)와 대조한다
+    progress("CISA KEV(실제 악용 취약점 목록)와 대조 중…")
+    note = kev.annotate(findings)
+    if note:
+        findings.append(note)
 
     # 여러 파이썬에 같은 패키지가 있을 때처럼 id가 겹치면 번호를 붙인다
     seen: Counter = Counter()

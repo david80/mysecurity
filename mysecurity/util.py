@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import functools
+import html
 import json
 import re
 import shlex
@@ -112,6 +113,37 @@ def http_json(url: str, payload: dict | None = None, timeout: int = 30):
     req = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
         return json.load(resp)
+
+
+def http_text(url: str, timeout: int = 30) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": f"Mozilla/5.0 (compatible; mysecurity/{__version__})"})
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def _clean(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+def html_text(raw: str) -> str:
+    """HTML을 줄 단위 텍스트로 바꾼다 (문단·제목마다 줄바꿈)."""
+    raw = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.S | re.I)
+    raw = re.sub(r"<(h[1-6]|p|li|div|br|tr)\b[^>]*>", "\n", raw, flags=re.I)
+    return "\n".join(_clean(line) for line in raw.split("\n") if _clean(line))
+
+
+def html_tables(raw: str) -> list[list[tuple[list[str], list[str]]]]:
+    """HTML 표 목록. 표 = 행 목록, 행 = (칸 텍스트 목록, 링크 목록)."""
+    tables = []
+    for table in re.findall(r"<table\b.*?</table>", raw, flags=re.S | re.I):
+        rows = []
+        for row in re.findall(r"<tr\b.*?</tr>", table, flags=re.S | re.I):
+            cells = [_clean(c) for c in re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", row, flags=re.S | re.I)]
+            links = [html.unescape(h) for h in re.findall(r'href="([^"]+)"', row)]
+            if cells:
+                rows.append((cells, links))
+        tables.append(rows)
+    return tables
 
 
 _VERSION = re.compile(r"v?(\d+(?:\.\d+)*)(.*)")

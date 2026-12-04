@@ -23,7 +23,7 @@
 
 | 구분 | Windows | macOS |
 |---|---|---|
-| **운영체제 보안 업데이트(CVE)** | 설치된 빌드와 각 CVE가 수정된 빌드를 비교해 미적용 CVE·실제 악용 CVE 계산, 설치 대기 중인 Windows Update 목록 | 설치된 버전 이후 보안 업데이트에 포함된 CVE·실제 악용 CVE, XProtect 최신 여부 |
+| **운영체제 보안 업데이트(CVE)** | 설치된 빌드와 각 CVE가 수정된 빌드를 비교해 미적용 CVE·실제 악용 CVE 계산, Microsoft 공식 최신 빌드, 설치 대기 중인 Windows Update 목록 | 설치된 버전 이후 나온 보안 업데이트별 공지에서 미적용 CVE·실제 악용 CVE 계산 |
 | **버전 지원 종료** | 버전·에디션별 지원 종료일(종료·90일 이내 임박), ESU 안내 | Apple 지원 범위(최신 3개 메이저)를 벗어났는지, 기종별로 업그레이드 가능한 최신 버전 |
 | **보안 설정** | 백신 실시간 보호, Defender 정의 업데이트, 방화벽, BitLocker, UAC, SMBv1, 원격 데스크톱(NLA), 게스트 계정, Windows Update 차단, SmartScreen | SIP, FileVault, Gatekeeper, 방화벽·스텔스 모드, 자동 업데이트, 게스트·자동 로그인, 화면 잠금 |
 | **네트워크 노출** | 모든 인터페이스에서 대기 중인 프로그램 포트 | 공유 서비스(SSH·SMB·화면 공유 등), 대기 중인 포트 |
@@ -32,12 +32,20 @@
 
 ### 데이터 출처
 
-| 용도 | 출처 |
+CVE와 지원 종료 판단은 **제조사·정부 기관의 공식 자료만** 사용합니다. 모든 점검 결과에 판단 근거가 된 출처가 함께 표시됩니다.
+
+| 용도 | 공식 출처 |
 |---|---|
-| Windows CVE·수정 빌드·실제 악용 여부 | [Microsoft MSRC Security Update Guide API](https://api.msrc.microsoft.com) |
-| Windows 지원 종료일 | [endoflife.date](https://endoflife.date/windows) |
-| macOS 버전별 CVE·실제 악용 여부 | [SOFA](https://sofa.macadmins.io) (Apple 보안 공지 정리 피드) |
-| Python·npm 패키지 CVE | [OSV.dev](https://osv.dev) |
+| Windows CVE·수정 빌드·악용 여부 | [Microsoft MSRC 보안 업데이트 가이드 API](https://msrc.microsoft.com/update-guide) |
+| Windows 지원 종료일·최신 빌드 | [Microsoft Learn Windows 릴리스 정보](https://learn.microsoft.com/windows/release-health/) |
+| macOS 업데이트별 CVE·악용 여부 | [Apple 보안 릴리스](https://support.apple.com/en-us/100100)와 릴리스별 보안 공지 |
+| macOS 기종별 설치 가능한 최신 버전 | Apple 소프트웨어 업데이트 서버(gdmf.apple.com) |
+| **실제 악용 여부 교차 확인 (모든 항목)** | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) — 미국 CISA가 공식 확인한 실제 악용 취약점 목록 |
+| Python·npm 패키지 CVE | [OSV.dev](https://osv.dev) — GitHub Advisory Database·PyPA Advisory Database 등 공식 권고를 모아 제공. 결과에 원래 권고 출처를 표시 |
+| Homebrew·winget 앱 | 각 저장소의 최신 버전 정보 (CVE 데이터 없음, 버전 비교만) |
+
+CVE가 CISA KEV에 있으면 출처와 관계없이 '실제 악용'으로 표시하고 심각도를 '긴급'으로 올립니다.
+예를 들어 Apple 보안 공지에는 악용 언급이 없어도 나중에 KEV에 등재된 CVE를 놓치지 않습니다.
 
 ## 조치 방식
 
@@ -101,12 +109,14 @@
 - **점검 결과는 각 PC에만 저장**되며(`~/.mysecurity/reports`) 어떤 서버로도 전송하지 않습니다.
 - 점검 중 외부로 나가는 요청은 아래뿐입니다. PC 이름·사용자 이름·IP 같은 식별 정보는 보내지 않습니다.
 
-  | 도메인 | 보내는 정보 |
-  |---|---|
-  | `api.msrc.microsoft.com` | Windows 제품명(예: Windows 11 Version 24H2), 아키텍처 |
-  | `endoflife.date` | 없음 (전체 목록 다운로드) |
-  | `sofafeed.macadmins.io` | 없음 (전체 목록 다운로드) |
-  | `api.osv.dev` | 설치된 Python·npm 패키지 이름과 버전 |
+  | 도메인 | OS | 보내는 정보 |
+  |---|---|---|
+  | `www.cisa.gov` | 공통 | 없음 (KEV 목록 다운로드) |
+  | `api.osv.dev` | 공통 | 설치된 Python·npm 패키지 이름과 버전 |
+  | `api.msrc.microsoft.com` | Windows | Windows 제품명(예: Windows 11 Version 24H2), 아키텍처 |
+  | `learn.microsoft.com` | Windows | 없음 (공개 페이지 조회) |
+  | `support.apple.com` | macOS | 없음 (공개 보안 공지 조회) |
+  | `gdmf.apple.com` | macOS | 없음 (공개 목록 다운로드) |
 
 - 회사 방화벽·프록시를 쓴다면 위 도메인과 Windows Update, winget(`cdn.winget.microsoft.com`), Homebrew 저장소를 허용해야 합니다.
 - 회사가 SSL 검사용 사내 루트 인증서를 쓰는 경우, macOS는 시스템 키체인에 설치된 인증서를 자동으로 사용합니다.
@@ -139,14 +149,15 @@ mysecurity/
   runner.py              조치 명령 실행, 관리자 권한 요청 (sudo / macOS 암호 창 / Windows UAC)
   system.py              OS 정보, 설치형 앱 실행 환경 보정, 점검할 파이썬 찾기
   checks/
-    windows_update.py    Windows CVE(MSRC)·지원 종료·Windows Update
+    windows_update.py    Windows CVE(MSRC)·지원 종료(Microsoft Learn)·Windows Update
     windows_config.py    Windows 보안 설정
     winget.py            Windows 앱 업데이트
-    macos_os.py          macOS CVE(SOFA)·지원 종료·XProtect
+    macos_os.py          macOS CVE(Apple 보안 공지)·지원 종료
     macos_config.py      macOS 보안 설정
     homebrew.py          macOS Homebrew
     packages.py          Python·npm 패키지 CVE (OSV) — 공용
   osv.py                 OSV API, CVSS v3 점수 계산
+  kev.py                 CISA KEV 실제 악용 목록 대조
   report.py              터미널 출력, HTML·JSON 리포트
   fixer.py               명령행 조치 흐름
   models.py              Finding / Fix / Severity
@@ -163,6 +174,8 @@ Windows 점검은 PowerShell로 상태를 한 번에 모으고 판단은 순수 
 
 - **Windows 실제 실행은 GitHub Actions에서 처음 확인됩니다.** 판단 로직은 단위 테스트로 검증했지만, 개발 PC가 Mac이라 PowerShell 상태 수집·UAC 조치·설치 파일은 Windows에서 실행해 보지 않았습니다. 첫 빌드 결과와 Windows PC에서의 시험 설치를 꼭 확인하세요.
 - Homebrew·winget 앱은 CVE 데이터가 없어 "최신 버전이 아님"을 기준으로 판단합니다.
+- Apple 보안 공지와 Microsoft 릴리스 정보는 웹페이지를 읽어 해석합니다. 페이지 형식이 바뀌면 조용히 틀린 결과를 내지 않고 '점검 실패'로 표시되므로, 그때는 [macos_os.py](mysecurity/checks/macos_os.py)·[windows_update.py](mysecurity/checks/windows_update.py)의 해석 부분을 고쳐야 합니다.
+- Apple 보안 릴리스 목록은 2024년 1월부터 제공되어, 그보다 오래 업데이트하지 않은 Mac은 미적용 CVE 수가 실제보다 적게 나옵니다(결과에 안내 표시).
 - Windows Update CVE는 OS 자체만 계산합니다. Office·.NET 등은 'Windows Update 대기 목록'으로만 표시됩니다.
 - Apple Silicon Mac의 macOS 업데이트는 OS 정책상 앱에서 설치할 수 없어 소프트웨어 업데이트 화면을 엽니다.
 - 앱 자동 업데이트 기능이 없습니다. 새 버전은 설치 파일을 다시 배포해야 합니다.

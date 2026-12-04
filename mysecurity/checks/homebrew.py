@@ -42,7 +42,7 @@ def _finding(key: str, kind: str, items: list[dict], sensitive_names: set[str], 
     return Finding(
         id=f"brew.{key}", category="brew",
         severity=Severity.MEDIUM if sensitive else Severity.LOW,
-        title=title, detail="\n".join(lines),
+        title=title, detail="\n".join(lines), source="Homebrew 저장소의 최신 버전 정보",
         fix=Fix(summary=f"brew upgrade ({len(items)}개)", commands=[command + [i["name"] for i in items]],
                 note="업그레이드 후 해당 패키지를 쓰는 프로젝트가 정상 동작하는지 확인하세요."),
     )

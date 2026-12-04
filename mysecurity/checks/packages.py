@@ -91,6 +91,15 @@ def summarize(source: Source, name: str, version: str, vulns: list[dict]):
     return unique, target, unfixed
 
 
+ADVISORY_DATABASES = {"GHSA": "GitHub Advisory Database", "PYSEC": "PyPA Advisory Database"}
+
+
+def advisory_source(vulns: list[dict]) -> str:
+    """OSV는 여러 공식 권고 DB를 모아 주는 곳이므로, 원래 권고를 낸 곳을 함께 표시한다."""
+    origins = sorted({ADVISORY_DATABASES.get(v["id"].split("-")[0], v["id"].split("-")[0]) for v in vulns})
+    return f"OSV.dev ({', '.join(origins)})"
+
+
 def package_finding(source: Source, name: str, version: str, vulns: list[dict]) -> Finding:
     unique, target, unfixed = summarize(source, name, version, vulns)
     lines = [f"위치: {source.label}"]
@@ -121,7 +130,7 @@ def package_finding(source: Source, name: str, version: str, vulns: list[dict]) 
         detail="\n".join(lines),
         cves=sorted({c for v in unique for c in osv.cve_ids(v)}),
         references=[f"https://osv.dev/vulnerability/{v['id']}" for v in unique],
-        fix=fix,
+        fix=fix, source=advisory_source(unique),
     )
 
 

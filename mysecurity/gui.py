@@ -246,6 +246,10 @@ class App:
                 ] if cond]
                 for text in flags + ([fix.note] if fix.note else []):
                     box.insert("end", f"※ {text}\n")
+            source = f.source or ("이 PC의 설정을 직접 확인" if f.category == "config" else "")
+            if source:
+                box.insert("end", "\n출처\n", "b")
+                box.insert("end", source + "\n")
             if f.references:
                 box.insert("end", "\n참고\n", "b")
                 box.insert("end", "\n".join(r for r in f.references[:10] if r) + "\n")

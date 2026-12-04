@@ -62,6 +62,8 @@ def print_findings(findings: list[Finding], info: dict, verbose: bool = False, s
         if len(lines) > len(shown):
             print(paint(f"    … {len(lines) - len(shown)}줄 더 (-v 옵션이나 HTML 리포트에서 전체 보기)", "\033[2m"),
                   file=stream)
+        if f.source:
+            print(paint(f"    출처: {f.source}", "\033[2m"), file=stream)
         if f.fix:
             kind = "수동 조치" if f.fix.manual else "자동 패치 가능"
             if f.fix.needs_restart:
@@ -83,6 +85,8 @@ def render_html(findings: list[Finding], info: dict) -> str:
         if f.cves:
             links = " ".join(f'<a href="https://nvd.nist.gov/vuln/detail/{e(c)}">{e(c)}</a>' for c in f.cves)
             parts.append(f"<details><summary>CVE {len(f.cves)}건</summary><p class=\"cves\">{links}</p></details>")
+        if f.source:
+            parts.append(f'<p class="refs">출처: {e(f.source)}</p>')
         if f.references:
             parts.append("<p class=\"refs\">참고: " + " ".join(
                 f'<a href="{e(r)}">{e(r)}</a>' for r in f.references if r) + "</p>")
